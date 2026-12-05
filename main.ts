@@ -1,13 +1,15 @@
-// HEARSAY's hand-in (Node 22, standard library only): the game is this
-// directory's game/ folder — plain static files a desktop browser loads
-// offline (game/index.html and its ES modules, no library, no network
-// request) — and this program hands it in. It copies game/ and screenshots/
-// from beside this file to /output and writes /output/dossier.json, the
-// summary the judge reads, with the vendored make.fun library.
+// HEARSAY v2's hand-in (Node 22, standard library only).
+//
+// The game itself is this directory's game/ folder — plain static files a
+// desktop browser loads fully offline: game/index.html plus its ES
+// modules, no library, no network request, no build step. This program is
+// only the courier: it copies game/ and screenshots/ from beside this
+// file into the output directory and writes dossier.json there, the
+// summary the judge reads, using the vendored make.fun library.
 //
 // Run it locally with:
 //   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
-// Serve the game itself with any static server, e.g.:
+// Play the game by serving game/ with any static server, e.g.:
 //   python3 -m http.server 8080 --directory game
 // then open http://localhost:8080 in desktop Chrome.
 
@@ -19,10 +21,10 @@ import { DOSSIER_MAX_BYTES, DOSSIER_MAX_IMAGES, DossierError, GAME_PATH_MAX_BYTE
 const here = fileURLToPath(new URL('.', import.meta.url));
 const out = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 
-// The gate scorer's caps, as the kit's gate.json states them: the dossier
-// text is capped at 160 KiB, at most 4 screenshots of 256 KiB each, game/
-// holds at most 993 files and directories totalling 48 MiB, every path
-// under game/ at most 1000 bytes, and game/index.html at most 1 MiB.
+// The gate scorer's caps, exactly as the kit states them: the dossier's
+// source text is capped at 160 KiB; at most 4 screenshots of 256 KiB
+// each; game/ holds at most 993 files and directories totalling 48 MiB;
+// every path under game/ is at most 1000 bytes.
 const caps: DossierCaps = {
   text_max_bytes: 163840,
   screenshots: { max: 4, max_bytes: 262144 },
@@ -53,20 +55,22 @@ try {
   console.log(`dossier.json written: ${dossier.length.toLocaleString('en-US')} bytes.`);
 } catch (err) {
   if (!(err instanceof DossierError)) throw err;
-  console.error('main.ts: no dossier.json written: buildDossier refuses this entry:');
+  console.error('main.ts: no dossier.json written — buildDossier refuses this entry:');
   for (const line of listRefusals(out)) console.error(`  ${line}`);
   console.error(`(buildDossier stopped at the first it met: ${err.message})`);
   process.exitCode = 1;
 }
 
-// ---- refusal listing: every cap the entry breaks, so a local run names
-// them all instead of only the first one buildDossier stops at. ----
+// ---- refusal listing -------------------------------------------------
+// buildDossier stops at the first cap the entry breaks; this walk checks
+// them all, so one local run names every problem instead of one at a
+// time. It mirrors the same caps the gate scorer enforces.
 
 function listRefusals(dir: string): string[] {
   const found: string[] = [];
   const n = (v: number): string => v.toLocaleString('en-US');
 
-  // game/: plain files and directories only, within the count and byte caps.
+  // game/: plain files and directories only, within the count/byte caps.
   let entries = 0;
   let bytes = 0;
   const walk = (rel: string): void => {
@@ -88,14 +92,15 @@ function listRefusals(dir: string): string[] {
   const indexBytes = lstatSync(join(dir, 'game', 'index.html')).size;
   if (indexBytes > INDEX_HTML_MAX_BYTES) found.push(`dossier cap: game/index.html is ${n(indexBytes)} bytes (max ${n(INDEX_HTML_MAX_BYTES)})`);
 
-  // screenshots/: 3 to 4 images, each a whole PNG or JPEG under 256 KiB.
+  // screenshots/: 3 to 4 images, each a whole PNG or JPEG under the cap.
   const shots = readdirSync(join(dir, 'screenshots'), { withFileTypes: true })
     .filter((e) => e.isFile() && !e.name.startsWith('.'))
     .map((e) => e.name)
     .sort();
   if (shots.length === 0) found.push('dossier: screenshots/ holds no image (the first by name is the cover)');
+  if (shots.length < 3) found.push(`dossier: screenshots/ holds ${n(shots.length)} image(s) (the game wants 3 or 4)`);
   if (shots.length > Math.min(caps.screenshots.max, DOSSIER_MAX_IMAGES)) {
-    found.push(`dossier cap: screenshots/ has ${n(shots.length)} files (max ${Math.min(caps.screenshots.max, DOSSIER_MAX_IMAGES)})`);
+    found.push(`dossier cap: screenshots/ has ${n(shots.length)} files (max ${n(Math.min(caps.screenshots.max, DOSSIER_MAX_IMAGES))})`);
   }
   const pngMagic = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
   for (const name of shots) {
