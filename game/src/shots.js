@@ -1,49 +1,79 @@
-// The screenshot scenes behind ?shot=start|play|end&seed=N. Each one plays
-// the real rules forward from a fresh game — the play scene answers three
-// rounds correctly and is caught mid-typing on the fourth, the end scene
-// plays all ten rounds with a mix of wins and losses — so every frame is
-// what a short game really looks like, and the same seed always gives the
-// same frame.
+// The screenshot scenes behind ?shot=start|play|blitz|end&seed=N. Each
+// scene plays the real rules forward from a fresh game — nothing is
+// faked at the render layer — so every frame is what an actual game
+// looks like, and the same seed always gives the same frame.
+//
+//   start — the title screen: how-to panel and the three mode cards.
+//   play  — Classic, three words found (combo ×2 live), caught
+//           mid-typing on round 4 with 18 seconds on the clock.
+//   blitz — Blitz, six words found (combo ×3), clock burned down to 23s,
+//           mid-word on the seventh.
+//   end   — a full Classic game: eight found, one lost to the clock, one
+//           lost to wrong guesses; grade, recap and share box on show.
 
 import {
+  MODE_BLITZ,
+  MODE_CLASSIC,
   SCREEN_OVER,
   SCREEN_PLAY,
+  advance,
   createGame,
   currentRound,
-  skipRound,
   startGame,
   submitAnswer,
   tick,
   typeLetter,
 } from './game.js';
 
-function typeAnswer(game, word) {
+function typeWord(game, word) {
   for (const letter of word) typeLetter(game, letter);
-  submitAnswer(game);
 }
 
-/** Answer the current round correctly, exactly as a player would. */
+/** Answer the current round correctly, then leave the reveal beat. */
 function answerCorrectly(game) {
   const round = currentRound(game);
-  if (round) typeAnswer(game, round.answer);
+  if (!round) return;
+  typeWord(game, round.answer);
+  submitAnswer(game);
+  advance(game);
 }
 
-/** Answer the current round wrongly twice, which costs a life. */
+/** Answer the current round wrongly twice, which ends the round. */
 function answerWronglyTwice(game) {
   const round = currentRound(game);
   if (!round) return;
-  const wrong = round.answer.split('').reverse().join('');
-  typeAnswer(game, wrong === round.answer ? 'zzzzz'.slice(0, round.answer.length) : wrong);
-  typeAnswer(game, wrong === round.answer ? 'zzzzz'.slice(0, round.answer.length) : wrong);
+  let wrong = round.answer.split('').reverse().join('');
+  if (wrong === round.answer) wrong = `z${round.answer.slice(1)}`;
+  typeWord(game, wrong);
+  submitAnswer(game);
+  typeWord(game, wrong);
+  submitAnswer(game);
+  advance(game);
+}
+
+/** Type the first `count` letters of the current answer. */
+function typePartial(game, count) {
+  const round = currentRound(game);
+  if (!round) return;
+  typeWord(game, round.answer.slice(0, count));
 }
 
 /**
- * Set `game` to the named scene (start, play or end; any other name is
- * start) and return it. The timer is left mid-round on the play scene so
- * the bar and the seconds read as a game in progress.
+ * Set `game` to the named scene and return the game to render. Unknown
+ * names stage the title screen.
  */
 export function stageShot(name, seed) {
-  const game = createGame(seed);
+  if (name === 'blitz') {
+    const game = createGame({ mode: MODE_BLITZ, seed });
+    startGame(game);
+    for (let i = 0; i < 6; i += 1) answerCorrectly(game);
+    game.timeLeft = 23;
+    typePartial(game, 2);
+    game.feedback = 'Six in a row — combo ×3! The clock is ticking…';
+    game.feedbackKind = 'good';
+    return game;
+  }
+  const game = createGame({ mode: MODE_CLASSIC, seed });
   if (name !== 'play' && name !== 'end') {
     return game;
   }
@@ -53,31 +83,21 @@ export function stageShot(name, seed) {
     answerCorrectly(game);
     answerCorrectly(game);
     const round = currentRound(game);
-    if (round) {
-      const half = round.answer.slice(0, Math.max(1, Math.floor(round.answer.length / 2)));
-      for (const letter of half) typeLetter(game, letter);
-    }
+    if (round) typePartial(game, Math.max(1, Math.floor(round.answer.length / 2)));
     game.timeLeft = 18;
-    game.feedback = 'Three in a row — keep the streak alive!';
+    game.feedback = 'Three in a row — combo ×2 is live!';
     game.feedbackKind = 'good';
     return game;
   }
-  // end: seven correct, two rounds lost to wrong guesses, one skipped.
-  answerCorrectly(game);
+  // end: seven straight finds (combo climbs to ×3), one round lost to
+  // the clock, one more find, one round lost to wrong guesses.
+  for (let i = 0; i < 7; i += 1) answerCorrectly(game);
+  tick(game, 30);
+  advance(game);
   answerCorrectly(game);
   answerWronglyTwice(game);
-  answerCorrectly(game);
-  answerCorrectly(game);
-  skipRound(game);
-  answerCorrectly(game);
-  answerCorrectly(game);
-  answerCorrectly(game);
-  if (game.screen === SCREEN_PLAY) {
-    // One last round, lost to the clock.
-    tick(game, 30);
-  }
   if (game.screen !== SCREEN_OVER) {
-    // Safety net: finish whatever is left so the frame is the results screen.
+    // Safety net: finish whatever is left so the frame is the results.
     while (game.screen === SCREEN_PLAY) answerCorrectly(game);
   }
   return game;
